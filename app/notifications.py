@@ -1,21 +1,16 @@
-import asyncio
 import logging
-import smtplib
 import textwrap
 from collections import deque
 from datetime import datetime, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from typing import Optional
 
 import httpx
 from fastapi import WebSocket
 from tenacity import (
+    before_sleep_log,
     retry,
     retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    before_sleep_log,
 )
 
 from .config import settings
@@ -26,11 +21,6 @@ logger = logging.getLogger(__name__)
 # ── WebSocket connection manager ──────────────────────────────────────────────
 
 class ConnectionManager:
-    """
-    Tracks all active WebSocket connections and broadcasts JSON messages
-    to every connected dashboard client.
-    """
-
     def __init__(self) -> None:
         self._connections: list[WebSocket] = []
 
@@ -44,7 +34,6 @@ class ConnectionManager:
         logger.info("WS client disconnected. Total: %d", len(self._connections))
 
     async def broadcast(self, data: dict) -> None:
-        """Send *data* (JSON-serialisable dict) to all live connections."""
         dead: list[WebSocket] = []
         for ws in list(self._connections):
             try:
@@ -62,13 +51,11 @@ class ConnectionManager:
 # ── In-memory notification store ──────────────────────────────────────────────
 
 class NotificationStore:
-    """Keeps the last N notifications so the dashboard can hydrate on connect."""
-
     def __init__(self, max_size: int = 100) -> None:
         self._items: deque[dict] = deque(maxlen=max_size)
 
-    def push(self, notification: dict) -> None:
-        self._items.appendleft(notification)
+    def push(self, n: dict) -> None:
+        self._items.appendleft(n)
 
     def all(self) -> list[dict]:
         return list(self._items)
@@ -77,94 +64,59 @@ class NotificationStore:
         return len(self._items)
 
 
-# Singletons shared across the application
-ws_manager = ConnectionManager()
+ws_manager        = ConnectionManager()
 notification_store = NotificationStore(max_size=settings.notification_history_limit)
 
 
-# ── Message formatting helpers ────────────────────────────────────────────────
+# ── Payload builders ──────────────────────────────────────────────────────────
 
-def _truncate(text: str, max_chars: int = 200) -> str:
-    text = text.strip()
-    return textwrap.shorten(text, width=max_chars, placeholder="…") if text else "(no description provided)"
-
-
-def _build_notification_payload(ticket: dict) -> dict:
-    """Canonical notification dict stored + broadcast to the frontend."""
+def _build_notification(ticket: dict) -> dict:
+    """Canonical dict for the dashboard WebSocket feed."""
+    desc = (ticket.get("description") or "").strip()
     return {
-        "id": f"{ticket.get('key', 'unknown')}-{int(datetime.now(timezone.utc).timestamp())}",
-        "type": "ticket_done",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "key": ticket.get("key", ""),
-        "summary": ticket.get("summary", "(No title)"),
-        "description_excerpt": _truncate(ticket.get("description", ""), 180),
-        "status": ticket.get("status", "Done"),
+        "id":                  f"{ticket.get('key','?')}-{int(datetime.now(timezone.utc).timestamp())}",
+        "type":                "ticket_done",
+        "timestamp":           datetime.now(timezone.utc).isoformat(),
+        "key":                 ticket.get("key", ""),
+        "summary":             ticket.get("summary", "(No title)"),
+        "description_excerpt": textwrap.shorten(desc, 180, placeholder="…") if desc else "(no description provided)",
+        "status":              ticket.get("status", "Done"),
+        "issue_type":          ticket.get("issue_type", "Task"),
+        "priority":            ticket.get("priority", "Medium"),
+        "assignee":            ticket.get("assignee", "Unassigned"),
+        "url":                 ticket.get("url", ""),
+    }
+
+
+def _build_make_payload(ticket: dict, to_email: str, to_name: str) -> dict:
+    """
+    Payload POSTed to Make.com for one recipient.
+    Make.com maps these with {{1.key}}, {{1.to_name}}, etc.
+    """
+    desc = (ticket.get("description") or "").strip()
+    return {
+        # Recipient info — Make.com uses these in the To field and greeting
+        "to_email": to_email,
+        "to_name":  to_name,
+        # Ticket fields
+        "key":        ticket.get("key", ""),
+        "summary":    ticket.get("summary", "(No title)"),
+        "description": desc or "(no description provided)",
+        "status":     ticket.get("status", "Done"),
         "issue_type": ticket.get("issue_type", "Task"),
-        "priority": ticket.get("priority", "Medium"),
-        "assignee": ticket.get("assignee", "Unassigned"),
-        "url": ticket.get("url", ""),
+        "priority":   ticket.get("priority", "Medium"),
+        "assignee":   ticket.get("assignee", "Unassigned"),
+        "url":        ticket.get("url", ""),
+        "labels":     ", ".join(ticket.get("labels") or []) or "none",
+        "timestamp":  datetime.now(timezone.utc).isoformat(),
     }
 
 
-def _build_google_chat_card(ticket: dict) -> dict:
-    key = ticket.get("key", "")
-    url = ticket.get("url", "#")
-    summary = ticket.get("summary", "(No title)")
-    desc = _truncate(ticket.get("description", ""), 200)
-    status = ticket.get("status", "Done")
-    return {
-        "cardsV2": [{
-            "cardId": f"done-{key}",
-            "card": {
-                "header": {"title": f"✅ {key} moved to {status}", "subtitle": ticket.get("issue_type", "")},
-                "sections": [{
-                    "widgets": [
-                        {"textParagraph": {"text": f"<b>{summary}</b>\n\n{desc}"}},
-                        {"buttonList": {"buttons": [{"text": "Open in Jira", "onClick": {"openLink": {"url": url}}}]}},
-                    ]
-                }],
-            },
-        }]
-    }
+# ── Make.com HTTP dispatcher ──────────────────────────────────────────────────
 
-
-def _build_email_html(ticket: dict) -> tuple[str, str]:
-    key = ticket.get("key", "")
-    summary = ticket.get("summary", "(No title)")
-    url = ticket.get("url", "#")
-    desc = _truncate(ticket.get("description", ""), 300)
-    status = ticket.get("status", "Done")
-    issue_type = ticket.get("issue_type", "Task")
-    priority = ticket.get("priority", "Medium")
-    assignee = ticket.get("assignee", "Unassigned")
-
-    subject = f"[Jira] {key} is {status}: {summary}"
-    html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"></head>
-<body style="font-family:Arial,sans-serif;color:#172b4d;max-width:600px;margin:auto;padding:20px">
-  <div style="background:#0052cc;padding:16px 20px;border-radius:6px 6px 0 0">
-    <h2 style="color:#fff;margin:0">✅ Ticket Completed</h2></div>
-  <div style="border:1px solid #dfe1e6;border-top:none;padding:24px;border-radius:0 0 6px 6px">
-    <p style="font-size:18px;font-weight:bold;margin:0 0 8px">{summary}</p>
-    <table style="font-size:13px;color:#5e6c84;margin-bottom:16px">
-      <tr><td style="padding-right:12px"><b>Key</b></td><td>{key}</td></tr>
-      <tr><td><b>Status</b></td><td style="color:#00875a">{status}</td></tr>
-      <tr><td><b>Type</b></td><td>{issue_type}</td></tr>
-      <tr><td><b>Priority</b></td><td>{priority}</td></tr>
-      <tr><td><b>Assignee</b></td><td>{assignee}</td></tr>
-    </table>
-    <p style="font-size:14px;line-height:1.6">{desc}</p>
-    <a href="{url}" style="display:inline-block;background:#0052cc;color:#fff;padding:10px 20px;
-       border-radius:4px;text-decoration:none;font-weight:bold;margin-top:12px">Open in Jira →</a>
-  </div>
-</body></html>"""
-    return subject, html
-
-
-# ── Channel dispatchers ───────────────────────────────────────────────────────
-
-class GoogleChatNotifier:
-    def __init__(self, url: str) -> None:
-        self._url = url
+class MakeComNotifier:
+    def __init__(self, webhook_url: str) -> None:
+        self._url = webhook_url
 
     @retry(
         retry=retry_if_exception_type(httpx.HTTPError),
@@ -173,80 +125,79 @@ class GoogleChatNotifier:
         before_sleep=before_sleep_log(logger, logging.WARNING),
         reraise=True,
     )
-    def send(self, payload: dict) -> None:
+    def _post(self, payload: dict) -> None:
         with httpx.Client(timeout=15) as client:
             client.post(self._url, json=payload).raise_for_status()
-        logger.info("Google Chat notification sent.")
 
-    def notify_done(self, ticket: dict) -> None:
-        self.send(_build_google_chat_card(ticket))
-
-
-class EmailNotifier:
-    def __init__(self, host: str, port: int, username: str, password: str, from_addr: str, to_addr: str) -> None:
-        self._host = host
-        self._port = port
-        self._username = username
-        self._password = password
-        self._from = from_addr
-        self._to = to_addr
-
-    def notify_done(self, ticket: dict) -> None:
-        subject, html = _build_email_html(ticket)
-        msg = MIMEMultipart("alternative")
-        msg["Subject"] = subject
-        msg["From"] = self._from
-        msg["To"] = self._to
-        msg.attach(MIMEText(html, "html", "utf-8"))
-        with smtplib.SMTP(self._host, self._port, timeout=30) as smtp:
-            smtp.ehlo()
-            smtp.starttls()
-            smtp.login(self._username, self._password)
-            smtp.sendmail(self._from, [self._to], msg.as_string())
-        logger.info("Email sent to %s.", self._to)
+    def send(self, ticket: dict, to_email: str, to_name: str) -> None:
+        payload = _build_make_payload(ticket, to_email, to_name)
+        try:
+            self._post(payload)
+            logger.info("Make.com email queued for %s (%s)", to_name, to_email)
+        except Exception as exc:
+            logger.error("Make.com call failed for %s: %s", to_email, exc)
 
 
 # ── Unified notification service ──────────────────────────────────────────────
 
 class NotificationService:
     """
-    Dispatches Done-alerts to:
-      1. All connected WebSocket clients (dashboard)
-      2. Google Chat (if configured)
-      3. Email (if configured)
+    On Done-event:
+      1. Store + broadcast to dashboard.
+      2. Query SQLite for all users with notify_on_done=True.
+      3. Call Make.com once per user so each gets a personalised email.
     """
 
     def __init__(self) -> None:
-        self._channels: list = []
-
-        if settings.google_chat_webhook_url:
-            self._channels.append(GoogleChatNotifier(settings.google_chat_webhook_url))
-            logger.info("Google Chat notifications: ENABLED")
-
-        if all([settings.smtp_host, settings.smtp_username, settings.smtp_password, settings.notification_email]):
-            self._channels.append(
-                EmailNotifier(
-                    host=settings.smtp_host,  # type: ignore[arg-type]
-                    port=settings.smtp_port,
-                    username=settings.smtp_username,  # type: ignore[arg-type]
-                    password=settings.smtp_password,  # type: ignore[arg-type]
-                    from_addr=settings.smtp_from_address or settings.smtp_username or "",
-                    to_addr=settings.notification_email,  # type: ignore[arg-type]
-                )
+        self._make: MakeComNotifier | None = None
+        if settings.make_webhook_url:
+            self._make = MakeComNotifier(settings.make_webhook_url)
+            logger.info("Email notifications: ENABLED via Make.com")
+        else:
+            logger.info(
+                "Email notifications: DISABLED (set MAKE_WEBHOOK_URL in .env)"
             )
-            logger.info("Email notifications: ENABLED → %s", settings.notification_email)
+
+    def _get_notifiable_users(self) -> list[tuple[str, str]]:
+        """
+        Return list of (email, name) for all users who have opted in.
+        Opens and closes its own DB session (called outside request context).
+        """
+        from .database import SessionLocal
+        from .models import User
+
+        db = SessionLocal()
+        try:
+            users = (
+                db.query(User.email, User.name)
+                .filter(User.notify_on_done == True)  # noqa: E712
+                .all()
+            )
+            return [(u.email, u.name) for u in users]
+        except Exception as exc:
+            logger.error("Failed to query notifiable users: %s", exc)
+            return []
+        finally:
+            db.close()
 
     async def notify_done(self, ticket: dict) -> None:
-        """Store notification, broadcast to dashboard, then fire external channels."""
-        payload = _build_notification_payload(ticket)
-        notification_store.push(payload)
+        # 1. Store + broadcast to dashboard
+        notification = _build_notification(ticket)
+        notification_store.push(notification)
+        await ws_manager.broadcast({"event": "ticket_done", "data": notification})
+        logger.info("Dashboard notified: %s — %s", ticket.get("key"), ticket.get("summary"))
 
-        # Broadcast to all dashboard WebSocket clients
-        await ws_manager.broadcast({"event": "ticket_done", "data": payload})
+        # 2. Email each opted-in user via Make.com
+        if not self._make:
+            return
 
-        # Fire external channels (Google Chat, email) in background
-        for channel in self._channels:
-            try:
-                channel.notify_done(ticket)
-            except Exception as exc:
-                logger.error("Channel %s failed: %s", type(channel).__name__, exc, exc_info=True)
+        recipients = self._get_notifiable_users()
+        if not recipients:
+            logger.info(
+                "No users with notify_on_done=True — skipping email for %s.",
+                ticket.get("key"),
+            )
+            return
+
+        for email, name in recipients:
+            self._make.send(ticket, to_email=email, to_name=name)

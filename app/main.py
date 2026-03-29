@@ -10,7 +10,8 @@ from .config import settings
 from .embeddings import TicketVectorStore
 from .jira_client import JiraClient
 from .notifications import NotificationService
-from .routes import chat, notifications, search, webhook
+from .database import init_db
+from .routes import auth, chat, notifications, search, webhook
 
 
 # ── Sync agent (the central orchestrator) ────────────────────────────────────
@@ -146,6 +147,7 @@ async def lifespan(app: FastAPI):
     logger = logging.getLogger(__name__)
     logger.info("Starting Jira Sync Agent …")
 
+    init_db()  # create SQLite tables if they don't exist
     agent = SyncAgent()
 
     # Inject agent into all routers
@@ -175,6 +177,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
 app.include_router(webhook.router)
 app.include_router(search.router)
 app.include_router(chat.router)

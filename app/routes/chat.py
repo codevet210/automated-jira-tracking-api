@@ -1,8 +1,11 @@
 import logging
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+from ..auth import get_current_user
+from ..models import User
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -30,7 +33,7 @@ class ChatResponse(BaseModel):
 
 
 @router.post("/chat", response_model=ChatResponse, summary="Chat with the AI agent")
-async def chat(body: ChatRequest):
+async def chat(body: ChatRequest, _: User = Depends(get_current_user)):
     """
     Send a message to the LangChain Jira assistant.
 
@@ -49,7 +52,7 @@ async def chat(body: ChatRequest):
 
 
 @router.delete("/chat/{session_id}", summary="Clear session history")
-async def clear_session(session_id: str):
+async def clear_session(session_id: str, _: User = Depends(get_current_user)):
     """Reset conversation history for the given session_id."""
     if _chat_agent:
         _chat_agent.clear_session(session_id)

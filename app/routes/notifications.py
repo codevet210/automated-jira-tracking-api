@@ -1,7 +1,10 @@
 import logging
+from typing import Optional
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 
+from ..auth import get_current_user, verify_ws_token
+from ..models import User
 from ..notifications import notification_store, ws_manager
 
 logger = logging.getLogger(__name__)
@@ -16,33 +19,40 @@ def set_agent(agent) -> None:
 
 
 @router.get("/api/notifications", summary="Notification history")
-async def get_notifications(limit: int = Query(default=50, ge=1, le=200)):
+async def get_notifications(
+    limit: int = Query(default=50, ge=1, le=200),
+    _: User = Depends(get_current_user),
+):
     """Return the most recent Done-notifications stored in memory."""
-    all_items = notification_store.all()
-    return {
-        "total": len(all_items),
-        "notifications": all_items[:limit],
-    }
+    items = notification_store.all()
+    return {"total": len(items), "notifications": items[:limit]}
 
 
 @router.websocket("/ws/notifications")
-async def ws_notifications(websocket: WebSocket):
+async def ws_notifications(
+    websocket: WebSocket,
+    token: Optional[str] = Query(default=None),
+):
     """
-    WebSocket endpoint for real-time Done-alerts.
+    Real-time Done-alert feed.
 
-    On connect the server immediately pushes the last 20 notifications so
-    the dashboard can hydrate without a separate HTTP call.
-    On each Done-event the server broadcasts a JSON message:
-      { "event": "ticket_done", "data": { ...notification fields... } }
+    Pass the JWT as a query parameter:
+      ws://localhost:8000/ws/notifications?token=<jwt>
+
+    On connect: server pushes the last 20 notifications for hydration.
+    On Done-event: server broadcasts { event, data } to all clients.
     """
+    user = verify_ws_token(token)
+    if not user:
+        await websocket.close(code=4001, reason="Unauthorized")
+        return
+
     await ws_manager.connect(websocket)
     try:
-        # Hydrate new client with recent history
         recent = notification_store.all()[:20]
         if recent:
             await websocket.send_json({"event": "history", "data": recent})
 
-        # Keep connection alive; the client may send pings
         while True:
             await websocket.receive_text()
 
@@ -54,11 +64,11 @@ async def ws_notifications(websocket: WebSocket):
 
 @router.get("/api/health", summary="Health + stats")
 async def health():
+    """Public health endpoint — no auth required."""
     return {
-        "status": "ok",
-        "indexed_tickets": _agent.indexed_count if _agent else 0,
+        "status":               "ok",
+        "indexed_tickets":      _agent.indexed_count if _agent else 0,
         "active_ws_connections": ws_manager.connection_count,
         "stored_notifications": len(notification_store),
-        "jira_project": None if _agent is None else _agent._jira.base_url,
         "active_chat_sessions": _agent.chat_agent.active_sessions() if _agent else 0,
     }

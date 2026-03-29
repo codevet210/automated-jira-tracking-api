@@ -2,8 +2,11 @@ import time
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+from ..auth import get_current_user
+from ..models import User
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["search"])
@@ -23,7 +26,7 @@ class SearchRequest(BaseModel):
 
 
 @router.post("/search", summary="Semantic ticket search")
-async def search(body: SearchRequest):
+async def search(body: SearchRequest, _: User = Depends(get_current_user)):
     """
     Find tickets semantically related to a natural-language query.
 

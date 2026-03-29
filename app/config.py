@@ -34,16 +34,22 @@ class Settings(BaseSettings):
     chroma_persist_dir: str = "./data/chroma"
     chroma_collection_name: str = "jira_tickets"
 
-    # ── Google Chat ───────────────────────────────────────────
-    google_chat_webhook_url: Optional[str] = None
+    # ── Make.com email delivery ───────────────────────────────
+    # Custom webhook URL from Make.com scenario (Webhooks > Custom webhook)
+    # Recipients are pulled from the SQLite users table (notify_on_done=True)
+    make_webhook_url: Optional[str] = None
 
-    # ── Email (SMTP) ──────────────────────────────────────────
-    smtp_host: Optional[str] = None
-    smtp_port: int = 587
-    smtp_username: Optional[str] = None
-    smtp_password: Optional[str] = None
-    smtp_from_address: Optional[str] = None
-    notification_email: Optional[str] = None
+    # ── Google OAuth ──────────────────────────────────────────
+    # console.cloud.google.com → APIs & Services → Credentials → OAuth 2.0 Client ID
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/api/auth/callback"
+    frontend_url: str = "http://localhost:5173"
+
+    # ── JWT ───────────────────────────────────────────────────
+    # Generate with: python -c "import secrets; print(secrets.token_hex(32))"
+    jwt_secret: str = "change-me-in-production"
+    jwt_expiry_days: int = 7
 
     # ── Server ────────────────────────────────────────────────
     server_host: str = "0.0.0.0"
@@ -54,7 +60,7 @@ class Settings(BaseSettings):
     search_top_k: int = 5
     search_llm_rerank: bool = True
 
-    # Maximum notifications kept in the in-memory feed
+    # Maximum notifications kept in the in-memory dashboard feed
     notification_history_limit: int = 100
 
 

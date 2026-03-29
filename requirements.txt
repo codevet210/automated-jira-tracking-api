@@ -25,6 +25,12 @@ pydantic>=2.0.0
 pydantic-settings>=2.0.0
 python-dotenv>=1.0.0
 
+# Database (SQLite + ORM)
+sqlalchemy>=2.0.0
+
+# Auth (JWT + Google OAuth)
+PyJWT>=2.8.0
+
 # CLI tooling (scripts)
 rich>=13.0.0
 click>=8.0.0
