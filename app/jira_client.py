@@ -72,24 +72,29 @@ class JiraClient:
         jql: str,
         fields: Optional[list[str]] = None,
         max_results: int = 100,
-        start_at: int = 0,
+        next_page_token: Optional[str] = None,
     ) -> dict:
-        params: dict = {"jql": jql, "maxResults": max_results, "startAt": start_at}
+        # GET /rest/api/3/search was removed (410).
+        # POST /rest/api/3/search/jql uses cursor-based pagination via nextPageToken.
+        body: dict = {"jql": jql, "maxResults": max_results}
         if fields:
-            params["fields"] = ",".join(fields)
-        return self._request("GET", "search", params=params)
+            body["fields"] = fields
+        if next_page_token:
+            body["nextPageToken"] = next_page_token
+        return self._request("POST", "search/jql", json=body)
 
     def get_all_issues(self, jql: str, fields: Optional[list[str]] = None) -> list[dict]:
         all_issues: list[dict] = []
-        start_at = 0
+        next_page_token: Optional[str] = None
+        fetched = 0
         while True:
-            result = self.search_issues(jql, fields=fields, max_results=100, start_at=start_at)
+            result = self.search_issues(jql, fields=fields, max_results=100, next_page_token=next_page_token)
             page = result.get("issues", [])
             all_issues.extend(page)
-            total = result.get("total", 0)
-            start_at += len(page)
-            logger.info("Fetched %d / %d issues.", start_at, total)
-            if not page or start_at >= total:
+            fetched += len(page)
+            next_page_token = result.get("nextPageToken")
+            logger.info("Fetched %d issues so far (nextPageToken: %s).", fetched, bool(next_page_token))
+            if not page or not next_page_token:
                 break
         return all_issues
 

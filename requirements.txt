@@ -2,18 +2,20 @@
 fastapi>=0.110.0
 uvicorn[standard]>=0.27.0
 
-# LangChain core + integrations
-langchain>=0.3.0
-langchain-core>=0.3.0
-langchain-openai>=0.2.0
-langchain-chroma>=0.1.0
+# LangChain 1.x stack (AgentExecutor removed — use LangGraph instead)
+langchain>=1.0.0
+langchain-core>=1.0.0
+langchain-openai>=1.0.0
 langchain-community>=0.3.0
 
-# OpenAI SDK (used by langchain-openai under the hood)
+# LangGraph — ReAct agent + in-memory session checkpointer
+langgraph>=1.0.0
+
+# OpenAI SDK
 openai>=1.0.0
 
-# Vector store
-chromadb>=0.5.0
+# Vector store (pure-Python numpy — replaces ChromaDB which segfaults on Python 3.13/Windows)
+numpy>=1.26.0
 
 # Jira REST client
 requests>=2.31.0

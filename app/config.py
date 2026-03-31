@@ -34,10 +34,10 @@ class Settings(BaseSettings):
     chroma_persist_dir: str = "./data/chroma"
     chroma_collection_name: str = "jira_tickets"
 
-    # ── Make.com email delivery ───────────────────────────────
-    # Custom webhook URL from Make.com scenario (Webhooks > Custom webhook)
-    # Recipients are pulled from the SQLite users table (notify_on_done=True)
-    make_webhook_url: Optional[str] = None
+    # ── Email delivery webhook (Zapier / Make.com) ───────────
+    # Paste the webhook URL from your Zapier Zap or Make.com scenario here.
+    # Recipients are pulled from the SQLite users table (notify_on_done=True).
+    notification_webhook_url: Optional[str] = None
 
     # ── Google OAuth ──────────────────────────────────────────
     # console.cloud.google.com → APIs & Services → Credentials → OAuth 2.0 Client ID

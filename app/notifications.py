@@ -150,12 +150,12 @@ class NotificationService:
 
     def __init__(self) -> None:
         self._make: MakeComNotifier | None = None
-        if settings.make_webhook_url:
-            self._make = MakeComNotifier(settings.make_webhook_url)
-            logger.info("Email notifications: ENABLED via Make.com")
+        if settings.notification_webhook_url:
+            self._make = MakeComNotifier(settings.notification_webhook_url)
+            logger.info("Email notifications: ENABLED via webhook → %s", settings.notification_webhook_url[:40])
         else:
             logger.info(
-                "Email notifications: DISABLED (set MAKE_WEBHOOK_URL in .env)"
+                "Email notifications: DISABLED (set NOTIFICATION_WEBHOOK_URL in .env)"
             )
 
     def _get_notifiable_users(self) -> list[tuple[str, str]]:

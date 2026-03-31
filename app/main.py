@@ -156,7 +156,7 @@ async def lifespan(app: FastAPI):
     chat.set_chat_agent(agent.chat_agent)
     notifications.set_agent(agent)
 
-    logger.info("Agent ready. Indexed tickets: %d", agent.indexed_count)
+    logger.info("Agent ready.")
     yield
     logger.info("Shutdown complete.")
 

@@ -4,6 +4,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+# Force UTF-8 output so Rich spinner characters don't crash on Windows CP1252
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 import click
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TimeElapsedColumn, TextColumn
@@ -38,7 +44,7 @@ def main(project, dry_run):
         else:
             p.update(task, description=f"Dry run — {len(tickets)} tickets fetched (not written).")
 
-    console.print(f"\nTotal in store: {store.count()}\n")
+    console.print(f"\nIndexing complete.\n")
 
 
 if __name__ == "__main__":
