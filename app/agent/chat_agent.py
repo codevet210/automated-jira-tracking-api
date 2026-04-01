@@ -1,14 +1,3 @@
-"""
-LangChain / LangGraph conversational agent — compatible with LangChain 1.x.
-
-LangChain 1.0 removed AgentExecutor.  The replacement is LangGraph's
-create_react_agent, which builds a ReAct-style tool-calling loop and manages
-conversation state via a MemorySaver checkpointer.
-
-Each session is identified by a `thread_id` (the session_id from the frontend).
-LangGraph stores the full message history per thread_id in-memory.
-"""
-
 import logging
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -41,13 +30,7 @@ Guidelines:
 
 
 class ChatAgent:
-    """
-    Singleton LangGraph ReAct agent.
 
-    LangGraph's MemorySaver keeps per-session conversation history automatically —
-    no manual history management needed.  Pass the same session_id across turns
-    to maintain context; pass a new one to start fresh.
-    """
 
     def __init__(self) -> None:
         llm = ChatOpenAI(

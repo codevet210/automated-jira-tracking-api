@@ -28,6 +28,13 @@ async def get_notifications(
     return {"total": len(items), "notifications": items[:limit]}
 
 
+@router.post("/api/notifications/clear", summary="Clear all notifications")
+async def clear_notifications(_: User = Depends(get_current_user)):
+    """Wipe the in-memory notification history."""
+    count = notification_store.clear()
+    return {"cleared": count}
+
+
 @router.websocket("/ws/notifications")
 async def ws_notifications(
     websocket: WebSocket,
@@ -72,3 +79,4 @@ async def health():
         "stored_notifications": len(notification_store),
         "active_chat_sessions": _agent.chat_agent.active_sessions() if _agent else 0,
     }
+# reload

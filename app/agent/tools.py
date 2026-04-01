@@ -1,11 +1,3 @@
-"""
-LangChain tools exposed to the chat agent.
-
-Tools give the agent the ability to:
-  1. search_tickets        – semantic search across the backlog
-  2. get_ticket_details    – fetch a specific ticket by key from Jira
-  3. list_done_tickets     – list recently completed tickets
-"""
 
 import logging
 from typing import Optional
@@ -28,18 +20,7 @@ def register_dependencies(vector_store, jira_client) -> None:
 
 @tool
 def search_tickets(query: str) -> str:
-    """
-    Search Jira tickets using natural language semantic search.
-
-    Use this tool when the user asks about whether a ticket exists, wants to
-    find past work, or describes a problem without giving an exact ticket key.
-
-    Args:
-        query: Natural language description, e.g. 'login lag on mobile'
-
-    Returns:
-        Formatted list of the most relevant tickets with keys and summaries.
-    """
+    """Search Jira tickets by semantic similarity to the given query string."""
     if _vector_store is None:
         return "Vector store not initialised. Run index_tickets first."
 
@@ -61,18 +42,7 @@ def search_tickets(query: str) -> str:
 
 @tool
 def get_ticket_details(ticket_key: str) -> str:
-    """
-    Fetch full details of a specific Jira ticket by its key (e.g. 'PROJ-42').
-
-    Use this when the user references a specific ticket key and wants more
-    information than what the search results contain.
-
-    Args:
-        ticket_key: Jira issue key, e.g. 'PROJ-42'
-
-    Returns:
-        Formatted ticket details including description.
-    """
+    """Fetch full details of a specific Jira ticket by its key (e.g. KAN-4)."""
     if _jira_client is None:
         return "Jira client not initialised."
 
@@ -99,18 +69,7 @@ def get_ticket_details(ticket_key: str) -> str:
 
 @tool
 def list_done_tickets(limit: int = 10) -> str:
-    """
-    Return the most recently completed tickets (status = Done/Closed/Resolved).
-
-    Use this when the user asks 'what was recently completed?' or 'what did
-    we ship last sprint?'
-
-    Args:
-        limit: How many tickets to return (1-20, default 10)
-
-    Returns:
-        Formatted list of recently completed tickets.
-    """
+    """List the most recently completed (Done/Closed/Resolved) Jira tickets."""
     if _jira_client is None:
         return "Jira client not initialised."
 

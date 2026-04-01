@@ -60,6 +60,11 @@ class NotificationStore:
     def all(self) -> list[dict]:
         return list(self._items)
 
+    def clear(self) -> int:
+        count = len(self._items)
+        self._items.clear()
+        return count
+
     def __len__(self) -> int:
         return len(self._items)
 

@@ -48,13 +48,7 @@ class _NumpyRetriever(BaseRetriever):
 
 
 class TicketVectorStore:
-    """
-    Pure-Python vector store backed by numpy + OpenAI embeddings.
 
-    Replaces ChromaDB which segfaults on Python 3.13/Windows.
-    All embeddings and metadata are persisted to a single pickle file.
-    Cosine similarity is computed in-memory with numpy.
-    """
 
     _PERSIST_FILE = "tickets.pkl"
 
