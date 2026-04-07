@@ -165,7 +165,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Jira Sync Agent API",
-    description="AI-driven Jira ↔ Google Workspace bridge with semantic search and chat.",
+    description="AI-driven Jira assistant with semantic search, chat, and email notifications.",
     version="2.0.0",
     lifespan=lifespan,
 )

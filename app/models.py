@@ -13,8 +13,8 @@ class User(Base):
     __tablename__ = "users"
 
     id             = Column(Integer, primary_key=True, index=True)
-    google_id      = Column(String,  unique=True, index=True, nullable=False)
     email          = Column(String,  unique=True, index=True, nullable=False)
+    password_hash  = Column(String,  nullable=True)
     name           = Column(String,  nullable=False)
     picture        = Column(String,  nullable=True)
     notify_on_done = Column(Boolean, default=True,  nullable=False)

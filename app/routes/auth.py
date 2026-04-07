@@ -1,108 +1,94 @@
 import logging
+import re
 from datetime import datetime, timezone
-from urllib.parse import urlencode
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
-from ..auth import create_access_token, get_current_user
-from ..config import settings
+from ..auth import create_access_token, get_current_user, hash_password, verify_password
 from ..database import get_db
 from ..models import User
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-_GOOGLE_AUTH_URL   = "https://accounts.google.com/o/oauth2/v2/auth"
-_GOOGLE_TOKEN_URL  = "https://oauth2.googleapis.com/token"
-_GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
-_SCOPES = "openid email profile"
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-# ── Step 1: redirect to Google ────────────────────────────────────────────────
-
-@router.get("/google", summary="Initiate Google OAuth login")
-async def login_with_google():
-    """Redirect the browser to Google's OAuth consent screen."""
-    params = {
-        "client_id":     settings.google_client_id,
-        "redirect_uri":  settings.google_redirect_uri,
-        "response_type": "code",
-        "scope":         _SCOPES,
-        "access_type":   "online",
-        "prompt":        "select_account",
-    }
-    return RedirectResponse(f"{_GOOGLE_AUTH_URL}?{urlencode(params)}")
+def _normalize_email(email: str) -> str:
+    return email.strip().lower()
 
 
-# ── Step 2: handle callback ───────────────────────────────────────────────────
+class RegisterBody(BaseModel):
+    email: str = Field(..., max_length=320)
+    password: str = Field(..., min_length=8, max_length=128)
+    name: str | None = Field(None, max_length=200)
 
-@router.get("/callback", summary="Google OAuth callback")
-async def auth_callback(
-    code: str = Query(..., description="Authorization code from Google"),
-    db: Session = Depends(get_db),
-):
-    """
-    Exchange the authorization code for an access token, fetch user info,
-    create/update the user in SQLite, issue a JWT, and redirect to the frontend.
-    """
-    async with httpx.AsyncClient(timeout=15) as client:
-        # Exchange code → access token
-        token_resp = await client.post(
-            _GOOGLE_TOKEN_URL,
-            data={
-                "client_id":     settings.google_client_id,
-                "client_secret": settings.google_client_secret,
-                "code":          code,
-                "redirect_uri":  settings.google_redirect_uri,
-                "grant_type":    "authorization_code",
-            },
-        )
-        if token_resp.status_code != 200:
-            logger.error("Google token exchange failed: %s", token_resp.text)
-            raise HTTPException(status_code=400, detail="Google token exchange failed")
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        v = _normalize_email(v)
+        if not _EMAIL_RE.match(v):
+            raise ValueError("Invalid email address")
+        return v
 
-        access_token = token_resp.json().get("access_token")
-        if not access_token:
-            raise HTTPException(status_code=400, detail="No access token in Google response")
 
-        # Fetch user profile
-        userinfo_resp = await client.get(
-            _GOOGLE_USERINFO_URL,
-            headers={"Authorization": f"Bearer {access_token}"},
-        )
-        if userinfo_resp.status_code != 200:
-            raise HTTPException(status_code=400, detail="Failed to fetch Google user info")
+class LoginBody(BaseModel):
+    email: str = Field(..., max_length=320)
+    password: str = Field(..., max_length=128)
 
-        userinfo = userinfo_resp.json()
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        v = _normalize_email(v)
+        if not _EMAIL_RE.match(v):
+            raise ValueError("Invalid email address")
+        return v
 
-    google_id = userinfo.get("id")
-    email     = userinfo.get("email")
-    if not google_id or not email:
-        raise HTTPException(status_code=400, detail="Incomplete user info from Google")
 
-    name    = userinfo.get("name", email)
-    picture = userinfo.get("picture", "")
+@router.post("/register", summary="Create account or set password for a legacy row")
+async def register(body: RegisterBody, db: Session = Depends(get_db)):
+    email = body.email
+    existing = db.query(User).filter(User.email == email).first()
+    h = hash_password(body.password)
+    now = datetime.now(timezone.utc)
 
-    # Upsert user in SQLite
-    user = db.query(User).filter(User.google_id == google_id).first()
-    if user:
-        user.last_login_at = datetime.now(timezone.utc)
-        user.name    = name
-        user.picture = picture
+    if existing:
+        if existing.password_hash:
+            raise HTTPException(status_code=400, detail="Email already registered")
+        existing.password_hash = h
+        existing.name = (body.name or existing.name or email.split("@")[0]).strip()
+        existing.last_login_at = now
+        db.commit()
+        db.refresh(existing)
+        user = existing
+        logger.info("Password set for existing user: %s", email)
     else:
-        user = User(google_id=google_id, email=email, name=name, picture=picture)
+        name = (body.name or email.split("@")[0]).strip()
+        user = User(email=email, password_hash=h, name=name)
         db.add(user)
+        db.commit()
+        db.refresh(user)
         logger.info("New user registered: %s (%s)", name, email)
 
+    token = create_access_token(user.id, user.email, user.name)
+    return {"access_token": token, "token_type": "bearer", "user": user.to_dict()}
+
+
+@router.post("/login", summary="Sign in with email and password")
+async def login(body: LoginBody, db: Session = Depends(get_db)):
+    email = body.email
+    user = db.query(User).filter(User.email == email).first()
+    if not user or not user.password_hash or not verify_password(body.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    user.last_login_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(user)
 
-    jwt_token = create_access_token(user.id, user.email, user.name)
-    frontend_url = settings.frontend_url.rstrip("/")
-    return RedirectResponse(f"{frontend_url}?token={jwt_token}")
+    token = create_access_token(user.id, user.email, user.name)
+    return {"access_token": token, "token_type": "bearer", "user": user.to_dict()}
 
 
 # ── Current user ──────────────────────────────────────────────────────────────

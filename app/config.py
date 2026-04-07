@@ -39,13 +39,6 @@ class Settings(BaseSettings):
     # Recipients are pulled from the SQLite users table (notify_on_done=True).
     notification_webhook_url: Optional[str] = None
 
-    # ── Google OAuth ──────────────────────────────────────────
-    # console.cloud.google.com → APIs & Services → Credentials → OAuth 2.0 Client ID
-    google_client_id: str = ""
-    google_client_secret: str = ""
-    google_redirect_uri: str = "http://localhost:8000/api/auth/callback"
-    frontend_url: str = "http://localhost:5173"
-
     # ── JWT ───────────────────────────────────────────────────
     # Generate with: python -c "import secrets; print(secrets.token_hex(32))"
     jwt_secret: str = "change-me-in-production"
